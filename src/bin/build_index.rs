@@ -426,6 +426,7 @@ fn add_homebrew_cli_tools(existing: &mut Vec<Tool>, brew_data: &[BrewFormula]) {
         ("jc", "Data Manipulation > Processors"),
         ("glow", "Utilities > Terminal Rendering"),
         ("xh", "Development > HTTP Client"),
+        ("hurl", "Development > HTTP Client"),
         ("zellij", "Terminal Multiplexer"),
         ("nushell", "Utilities > Shell"),
         ("fish", "Utilities > Shell"),
@@ -2787,6 +2788,31 @@ fn chrono_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hurl_remains_indexed_below_homebrew_discovery_threshold() {
+        let formula: BrewFormula = serde_json::from_value(serde_json::json!({
+            "name": "hurl",
+            "desc": "Run and Test HTTP Requests with plain text and curl",
+            "homepage": "https://hurl.dev"
+        }))
+        .unwrap();
+        let analytics = HashMap::from([("hurl".into(), 4_981)]);
+        let mut tools = Vec::new();
+        let formulae = std::slice::from_ref(&formula);
+
+        add_homebrew_cli_tools(&mut tools, formulae);
+        discover_from_homebrew(&mut tools, formulae, &analytics);
+
+        assert_eq!(
+            tools.len(),
+            1,
+            "hurl should appear once in the generated index"
+        );
+        let hurl = &tools[0];
+        assert_eq!(hurl.name, "hurl");
+        assert_eq!(hurl.install["brew"], "brew install hurl");
+    }
 
     #[tokio::test]
     async fn metadata_validation_rejects_libraries_and_preserves_stale_stars() {
