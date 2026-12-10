@@ -1192,6 +1192,41 @@ fn add_manual_tools(tools: &mut Vec<Tool>) {
             examples: Vec::new(),
             repology_fetched_at: None,
         },
+        Tool {
+            name: "adp-weaving".to_string(),
+            binary: Some("adp-weaving".to_string()),
+            desc: "Edit threading and treadling in supported four-shaft WIF weaving drafts, derive drawdowns, check floats, and export a validated revision.".to_string(),
+            category: "Graphics".to_string(),
+            tags: vec!["weaving", "wif", "loom", "threading", "treadling", "drawdown", "floats"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            install: BTreeMap::from([(
+                "github".to_string(),
+                concat!(
+                    "python -m pip install --no-index --no-deps ",
+                    "\"https://github.com/agent-domain-platforms/agent-domain-platforms/releases/download/",
+                    "v0.1.0-alpha.3/agent_domain_weaving-0.1.0a3-py3-none-any.whl",
+                    "#sha256=67b3573fc5d66c88648c6387231825ba2185a983369169db89a9e66a027d671a\"",
+                )
+                .to_string(),
+            )]),
+            stars: None,
+            brew_installs_365d: None,
+            links: Links {
+                repo: Some("https://github.com/agent-domain-platforms/agent-domain-platforms".to_string()),
+                homepage: None,
+                docs: Some("https://github.com/agent-domain-platforms/agent-domain-platforms/blob/v0.1.0-alpha.3/packages/weaving/README.md".to_string()),
+                llms_txt: None,
+            },
+            last_updated: None,
+            github_fetched_at: None,
+            examples: vec![Example {
+                description: "List the versioned JSON commands and supported WIF profile.".to_string(),
+                command: "adp-weaving capabilities".to_string(),
+            }],
+            repology_fetched_at: None,
+        },
     ];
 
     let mut added = 0;
