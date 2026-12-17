@@ -154,32 +154,19 @@ const MIN_LEXICAL_THRESHOLD: f64 = 2.0;
 #[cfg(feature = "semantic")]
 const MIN_SEMANTIC_SIMILARITY: f32 = 0.3;
 
-/// Popularity boost using stars (primary) or brew install count (fallback).
-/// Max ~8.0. This acts as a tie-breaker, not a primary ranking signal.
+/// Score of the most popular tools. Large enough to lift a well-known tool over
+/// an obscure one with a slightly better text match, and well below what an
+/// exact name adds. Chosen with `tests/data/search_benchmark.tsv`.
+const MAX_POPULARITY_BOOST: f64 = 25.0;
+
+/// Popularity on a log scale, from GitHub stars or yearly Homebrew installs,
+/// whichever says more.
 fn popularity_boost(tool: &Tool) -> f64 {
-    // Primary: GitHub stars
-    if let Some(s) = tool.stars {
-        if s > 0 {
-            return match s {
-                s if s > 50000 => 8.0,
-                s if s > 10000 => 5.0 + 3.0 * (s as f64 - 10000.0) / 40000.0,
-                s if s > 1000 => 2.0 + 3.0 * (s as f64 - 1000.0) / 9000.0,
-                s => (s as f64 / 1000.0) * 2.0,
-            };
-        }
-    }
-    // Fallback: Homebrew install-on-request (annual)
-    if let Some(installs) = tool.brew_installs_365d {
-        if installs > 0 {
-            return match installs {
-                i if i > 500000 => 7.0,
-                i if i > 100000 => 4.0 + 3.0 * (i as f64 - 100000.0) / 400000.0,
-                i if i > 10000 => 2.0 + 2.0 * (i as f64 - 10000.0) / 90000.0,
-                i => (i as f64 / 10000.0) * 2.0,
-            };
-        }
-    }
-    0.5 // Use a lower default when popularity data is unavailable.
+    let scaled = |count: Option<u64>, full: f64| {
+        ((count.unwrap_or(0) as f64 + 1.0).log10() / full.log10()).min(1.0)
+    };
+    MAX_POPULARITY_BOOST
+        * scaled(tool.stars, 50_000.0).max(scaled(tool.brew_installs_365d, 500_000.0))
 }
 
 /// Check if a term matches within text at a word boundary.
@@ -556,7 +543,6 @@ fn search_with_engine(
             continue;
         }
 
-        // Popularity as tie-breaker only (max ~8)
         let pop_boost = popularity_boost(tool);
 
         let final_score = lexical_score + pop_boost;
@@ -806,15 +792,16 @@ pub fn get_categories(tools: &[Tool]) -> Vec<(String, usize)> {
 }
 
 pub fn find_tool(tools: &[Tool], name: &str) -> Option<Tool> {
-    let name_lower = name.to_lowercase();
+    let has_binary = |tool: &&Tool| {
+        tool.binary
+            .as_ref()
+            .is_some_and(|binary| binary.eq_ignore_ascii_case(name))
+    };
+    // A tool's own name outranks another tool's command.
     tools
         .iter()
-        .find(|t| {
-            t.name.to_lowercase() == name_lower
-                || t.binary
-                    .as_ref()
-                    .is_some_and(|b| b.to_lowercase() == name_lower)
-        })
+        .find(|tool| tool.name.eq_ignore_ascii_case(name))
+        .or_else(|| tools.iter().find(has_binary))
         .cloned()
 }
 
@@ -1028,45 +1015,17 @@ mod tests {
     // =================== popularity_boost ===================
 
     #[test]
-    fn popularity_boost_high_stars() {
-        let tool = make_tool("fzf", None, "desc", "cat", &[], Some(66000));
-        assert_eq!(popularity_boost(&tool), 8.0);
-    }
-
-    #[test]
-    fn popularity_boost_medium_stars() {
-        let tool = make_tool("t", None, "d", "c", &[], Some(5000));
-        let boost = popularity_boost(&tool);
-        assert!(boost > 2.0 && boost < 5.0, "5000 stars boost = {}", boost);
-    }
-
-    #[test]
-    fn popularity_boost_low_stars() {
-        let tool = make_tool("t", None, "d", "c", &[], Some(500));
-        let boost = popularity_boost(&tool);
-        assert!(boost > 0.0 && boost < 2.0, "500 stars boost = {}", boost);
-    }
-
-    #[test]
-    fn popularity_boost_no_data() {
-        let tool = make_tool("t", None, "d", "c", &[], None);
-        assert_eq!(popularity_boost(&tool), 0.5);
-    }
-
-    #[test]
-    fn popularity_boost_brew_fallback() {
-        let mut tool = make_tool("t", None, "d", "c", &[], None);
-        tool.brew_installs_365d = Some(200000);
-        let boost = popularity_boost(&tool);
-        assert!(boost > 4.0, "200k brew installs boost = {}", boost);
-    }
-
-    #[test]
-    fn popularity_boost_stars_over_brew() {
-        // Stars take priority over brew installs
-        let mut tool = make_tool("t", None, "d", "c", &[], Some(50000));
-        tool.brew_installs_365d = Some(1000000);
-        assert_eq!(popularity_boost(&tool), 8.0); // uses stars, not brew
+    fn popularity_boost_grows_with_either_signal() {
+        let boost = |stars: Option<u64>, installs: Option<u64>| {
+            let mut tool = make_tool("t", None, "d", "c", &[], stars);
+            tool.brew_installs_365d = installs;
+            popularity_boost(&tool)
+        };
+        assert_eq!(boost(None, None), 0.0);
+        assert_eq!(boost(Some(66_000), None), MAX_POPULARITY_BOOST);
+        assert_eq!(boost(Some(10), Some(1_000_000)), MAX_POPULARITY_BOOST);
+        assert!(boost(Some(500), None) < boost(Some(5_000), None));
+        assert!(boost(Some(500), None) < boost(Some(500), Some(200_000)));
     }
 
     // =================== preprocess_query ===================
