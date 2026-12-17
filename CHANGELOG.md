@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
 ### Security
 
 - Update rmcp, serde_json, and url to clear RUSTSEC-2026-0462, -0592, -0649, -0650, and -0659.
@@ -179,7 +181,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - install.sh for Linux/macOS
 - MIT license
 
-[Unreleased]: https://github.com/syshin0116/clidex/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/syshin0116/clidex/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/syshin0116/clidex/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/syshin0116/clidex/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/syshin0116/clidex/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/syshin0116/clidex/compare/v0.2.0...v0.3.0
