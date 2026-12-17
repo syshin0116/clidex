@@ -1,0 +1,61 @@
+# query	acceptable answers, separated by |
+fuzzy finder	fzf
+json processor	jq
+yaml processor	yq
+csv toolkit	csvkit|miller|xsv|qsv|csvlens
+git diff viewer	delta|git-delta|diffnav|difftastic
+git tui	lazygit|gitui|tig
+docker tui	lazydocker
+kubernetes tui	k9s
+http client	httpie|curl|xh|hurl|curlie
+http load testing	wrk|hey|k6|vegeta|oha
+disk usage analyzer	dust|ncdu|gdu|dua-cli|dua
+system monitor	htop|btop|bottom|glances
+file manager terminal	yazi|ranger|nnn|lf|broot|midnight-commander
+terminal multiplexer	tmux|zellij|screen
+syntax highlighting cat	bat
+ls replacement	eza|lsd|exa
+find files fast	fd|fzf
+search text in files	ripgrep|the_silver_searcher|ack|ripgrep-all
+smarter cd	zoxide|autojump|z
+command line benchmarking	hyperfine
+count lines of code	tokei|cloc|scc
+convert markdown to pdf	pandoc|mdpdf
+pdf to text	poppler|pdfgrep|pdftotext
+image conversion	imagemagick|graphicsmagick|vips
+video converter	ffmpeg|handbrake
+download youtube video	yt-dlp|youtube-dl
+password manager	pass|bitwarden-cli|gopass|1password-cli
+vulnerability scanner	trivy|grype|nuclei|nikto
+port scanner	nmap|rustscan|masscan
+network bandwidth monitor	bandwhich|nethogs|iftop|bmon|nload
+dns lookup	doggo|dog|bind|dnsx|q
+shell prompt	starship|oh-my-posh|powerlevel10k
+shell history	atuin|mcfly|hstr
+task runner	just|go-task|mask|make
+python formatter	black|ruff|yapf
+python package manager	uv|poetry|pdm|pipenv
+python linter	ruff|pylint|flake8
+javascript bundler	esbuild|webpack|rollup|rspack|vite|parcel
+node version manager	nvm|fnm|n|volta|nodenv
+database migration	atlas|golang-migrate|dbmate|flyway|goose|migrate
+postgres client	pgcli|libpq|usql|postgresql
+sqlite client	litecli|sqlite|usql
+redis client	redis|iredis
+infrastructure as code	terraform|opentofu|pulumi|terragrunt
+aws cli	awscli
+kubernetes package manager	helm
+static site generator	hugo|jekyll|zola|eleventy
+markdown viewer	glow|mdcat|frogmouth|mdless
+ssh manager	sshs|lfaoro/ssm|ssm|termscp|storm|mosh
+file sync	rsync|rclone|syncthing|unison|mutagen
+backup tool	restic|borgbackup|kopia|duplicity
+compress files	ouch|zstd|p7zip|pigz|brotli|sevenzip|upx
+watch files and run command	watchexec|entr|fswatch|viddy
+spell checker	aspell|hunspell|typos-cli|codespell|cspell
+ocr	tesseract|ocrmypdf
+web server	nginx|caddy|httpd|serve|http-server|miniserve
+coding agent	claude-code|codex|opencode|aider|gemini-cli|crush|goose|block-goose-cli
+run llm locally	ollama|llama.cpp|llamafile|ollama-binary
+github cli	gh|hub
+regex generator	grex

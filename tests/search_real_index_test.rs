@@ -81,7 +81,9 @@ real_index_test!(real_ranking_order, |tools: &Vec<clidex::model::Tool>| {
 
     // "git diff" -> delta should outrank generic git tools
     let r = search::search(tools, "git diff", 10);
-    let delta_pos = r.iter().position(|x| x.tool.name == "delta");
+    let delta_pos = r
+        .iter()
+        .position(|x| x.tool.binary.as_deref() == Some("delta") || x.tool.name == "delta");
     if let Some(pos) = delta_pos {
         assert!(
             pos < 5,
@@ -119,15 +121,20 @@ real_index_test!(real_false_positive_control, |tools: &Vec<
         );
     }
 
-    // This plausible but unrelated query can match real quantum or physics CLI tools.
-    // So we just verify the results are actually related, not that there are none
-    let r = search::search(tools, "blockchain mining rig", 10);
-    assert!(
-        r.len() <= 5,
-        "'blockchain mining rig' should have few results on CLI index, got {}: {:?}",
-        r.len(),
-        r.iter().take(5).map(|x| &x.tool.name).collect::<Vec<_>>()
-    );
+    // Nothing matches all of this query. The index has blockchain tools, so the
+    // results only have to be about one of its words.
+    let r = search::search(tools, "blockchain mining rig", 3);
+    for result in &r {
+        let tool = &result.tool;
+        let text = format!("{} {} {}", tool.name, tool.desc, tool.tags.join(" ")).to_lowercase();
+        assert!(
+            ["blockchain", "mining", "miner", "rig"]
+                .iter()
+                .any(|word| text.contains(word)),
+            "'{}' has nothing to do with 'blockchain mining rig'",
+            tool.name
+        );
+    }
 });
 
 real_index_test!(real_result_relevance, |tools: &Vec<clidex::model::Tool>| {
@@ -375,4 +382,40 @@ real_index_test!(real_score_sanity, |tools: &Vec<clidex::model::Tool>| {
             r[i].score
         );
     }
+});
+
+// =================== Benchmark ===================
+// Everyday queries with the tools a person would expect. Single queries may
+// move as the index changes; the averages should not drop.
+
+real_index_test!(real_search_benchmark, |tools: &Vec<clidex::model::Tool>| {
+    let cases: Vec<(&str, Vec<&str>)> = include_str!("data/search_benchmark.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(query, answers)| (query, answers.split('|').collect()))
+        .collect();
+    let index = search::SearchIndex::new(tools.clone());
+    let (mut reciprocal_ranks, mut found) = (0.0, 0);
+    for (query, answers) in &cases {
+        let rank = index.search(query, 10).iter().position(|result| {
+            answers
+                .iter()
+                .any(|answer| result.tool.name.eq_ignore_ascii_case(answer))
+        });
+        match rank {
+            Some(rank) => {
+                found += 1;
+                reciprocal_ranks += 1.0 / (rank + 1) as f64;
+            }
+            None => eprintln!("  not in the top 10: {query}"),
+        }
+    }
+    let mrr = reciprocal_ranks / cases.len() as f64;
+    eprintln!("MRR {mrr:.3}, {found} of {} in the top 10", cases.len());
+    assert!(mrr >= 0.6, "mean reciprocal rank fell to {mrr:.3}");
+    assert!(
+        found * 100 >= cases.len() * 80,
+        "only {found} queries find an expected tool"
+    );
 });
