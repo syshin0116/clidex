@@ -20,7 +20,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "build_index"
-path = "src/bin/build_index.rs"
+path = "src/bin/build_index/main.rs"
 required-features = ["index-builder"]
 
 [dependencies]
