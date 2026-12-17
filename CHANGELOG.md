@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Category keywords match whole words or word starts. `age ` had matched "manage " and "package ", which filed `uv`, `go`, and `nvm` under encryption.
 - One missing tool no longer blocks the daily index build. A source that breaks is served from its last good result for up to seven days, and then fails the build.
 - crates.io, npm, and llms.txt lookups now rotate through every tool. Each build used to start again from the top of the list and never reached the rest.
 - Keep Hurl in the index when its Homebrew install count falls below the discovery threshold.
