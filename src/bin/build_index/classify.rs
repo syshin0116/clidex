@@ -74,6 +74,18 @@ pub(crate) fn generate_tags(name: &str, desc: &str, category: &str) -> Vec<Strin
 /// Category of a tool whose description matches no rule.
 pub(crate) const UNCATEGORIZED: &str = "Utilities > General";
 
+/// Whether a word of `text` starts with `keyword`, so `test` covers "testing"
+/// but not "latest". A trailing space asks for the whole word: `age ` is the
+/// encryption tool, not the end of "manage" or the start of "agent".
+fn has_keyword(text: &str, keyword: &str) -> bool {
+    let stem = keyword.trim();
+    text.match_indices(stem).any(|(start, _)| {
+        let after = text[start + stem.len()..].chars().next();
+        !text[..start].ends_with(char::is_alphanumeric)
+            && !(keyword.ends_with(' ') && after.is_some_and(char::is_alphanumeric))
+    })
+}
+
 pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
     let desc_lower = desc.to_lowercase();
     let name_lower = name.to_lowercase();
@@ -148,17 +160,27 @@ pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
             "Development > DevOps",
         ),
         (
-            &["package manager", "package installer", "dependency manager"],
+            &[
+                "package manage",
+                "package and project manage",
+                "package installer",
+                "dependency manage",
+            ],
             "Development > Package Manager",
         ),
         (
             &[
                 "version manager",
+                "node.js version",
                 "node manager",
                 "python manager",
                 "runtime manager",
             ],
             "Development > Version Manager",
+        ),
+        (
+            &["programming language", "language server"],
+            "Development > Languages",
         ),
         (
             &[
@@ -292,7 +314,8 @@ pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
         // --- Security ---
         (
             &[
-                "encrypt", "decrypt", "cipher", "crypto", "gpg", "age ", "tls", "ssl",
+                "encrypt", "decrypt", "cipher", "crypto", "gpg", "gnupg", "pgp", "age ", "tls",
+                "ssl", "openssl",
             ],
             "Security > Encryption",
         ),
@@ -309,7 +332,9 @@ pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
             "Security > Firewall",
         ),
         (
-            &["auth", "oauth", "jwt", "token", "saml"],
+            &[
+                "auth ", "authent", "authoriz", "oauth", "jwt", "token", "saml",
+            ],
             "Security > Authentication",
         ),
         // --- Network ---
@@ -364,7 +389,7 @@ pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
                 "decompress",
                 "archive",
                 "zip",
-                "tar",
+                "tar ",
                 "gzip",
                 "brotli",
                 "zstd",
@@ -540,10 +565,38 @@ pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
     ];
 
     for (keywords, category) in rules {
-        if keywords.iter().any(|kw| text.contains(kw)) {
+        if keywords.iter().any(|keyword| has_keyword(&text, keyword)) {
             return category.to_string();
         }
     }
 
     UNCATEGORIZED.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auto_categorize;
+
+    #[test]
+    fn keywords_match_words_not_their_insides() {
+        for (name, desc) in [
+            ("nvm", "Manage multiple Node.js versions"),
+            ("uv", "Extremely fast Python package and project manager"),
+            ("zig", "Programming language designed for robustness"),
+        ] {
+            assert_ne!(auto_categorize(desc, name), "Security > Encryption");
+        }
+        assert_eq!(
+            auto_categorize("Manage multiple Node.js versions", "nvm"),
+            "Development > Version Manager"
+        );
+        assert_eq!(
+            auto_categorize("Simple, modern file tool", "age"),
+            "Security > Encryption"
+        );
+        assert_eq!(
+            auto_categorize("Encrypts files", "x"),
+            "Security > Encryption"
+        );
+    }
 }
