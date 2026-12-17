@@ -11,8 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Update rmcp, serde_json, and url to clear RUSTSEC-2026-0462, -0592, -0649, -0650, and -0659.
 
+### Changed
+
+- Homebrew formulae are now admitted by the commands they install, plus a minimum install count. Previously a GitHub homepage or description keywords decided, which let in unused packages and left out tools such as `caddy`, `hf`, and `poppler`. Less installed formulae get in with 1,000 GitHub stars or a place on a curated list.
+- Homebrew casks must put a command on `PATH`. Matching the text "cli" had let in GUI apps such as Amazon Music and ClickUp.
+- `binary` is filled in from Homebrew, so `nvim`, `delta`, and `ag` resolve to their tools.
+- All of toolleeo/cli-apps and awesome-tuis is indexed. Most of awesome-tuis had failed to parse. modern-unix is no longer a source; its tools are covered by the others.
+- Tools that share a name are listed as `owner/name`, except the most popular one.
+- `info` and the MCP lookup prefer a tool's own name over another tool's command.
+- Search gives popularity more weight and reads it on a log scale. On 60 everyday queries in `tests/data/search_benchmark.tsv`, the expected tool is first for 41 instead of 29.
+- The index builder is split into modules and carries state between builds in `collect-state.json`. The `*_LIMIT` variables are gone.
+
 ### Fixed
 
+- One missing tool no longer blocks the daily index build. A source that breaks is served from its last good result for up to seven days, and then fails the build.
+- crates.io, npm, and llms.txt lookups now rotate through every tool. Each build used to start again from the top of the list and never reached the rest.
 - Keep Hurl in the index when its Homebrew install count falls below the discovery threshold.
 - `links.docs` was set for only 2 tools. The index builder now fills it from crates.io `documentation`, PyPI `project_urls`, and the "More information" link of a matching tldr page, skipping docs.rs, README files, and copies of the repository or homepage link.
 

@@ -1,365 +1,230 @@
-use crate::classify::{auto_categorize, generate_tags};
-use crate::links::same_repository;
-use clidex::model::{Links, Tool};
+use crate::candidate::{primary_command, Candidate, Origin};
+use crate::http::fetch_json;
+use regex::Regex;
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-pub(crate) const HOMEBREW_FORMULA_URL: &str = "https://formulae.brew.sh/api/formula.json";
+const FORMULA_URL: &str = "https://formulae.brew.sh/api/formula.json";
+const ANALYTICS_URL: &str = "https://formulae.brew.sh/api/analytics/install-on-request/365d.json";
+const CASK_URL: &str = "https://formulae.brew.sh/api/cask.json";
 
-pub(crate) const BREW_ANALYTICS_URL: &str =
-    "https://formulae.brew.sh/api/analytics/install-on-request/365d.json";
-
-pub(crate) const HOMEBREW_CASK_URL: &str = "https://formulae.brew.sh/api/cask.json";
+/// Yearly installs for a formula whose command is unambiguous.
+const MIN_INSTALLS: u64 = 100;
+/// Yearly installs for a suite without a command of its own name. Higher,
+/// because libraries that ship a few helper programs look the same.
+const MIN_SUITE_INSTALLS: u64 = 1_000;
+/// Shell extensions people install by name. They load functions into the shell
+/// instead of installing a command.
+const SHELL_EXTENSIONS: &[&str] = &[
+    "antidote",
+    "antigen",
+    "bash-git-prompt",
+    "bash-preexec",
+    "chruby",
+    "fisher",
+    "fzf-tab",
+    "kube-ps1",
+    "nvm",
+    "powerlevel10k",
+    "pure",
+    "spaceship",
+    "tpm",
+    "zplug",
+    "zsh-autocomplete",
+    "zsh-autosuggestions",
+    "zsh-completions",
+    "zsh-history-substring-search",
+    "zsh-syntax-highlighting",
+    "zsh-vi-mode",
+];
+/// Below this many formulae with counts, the analytics feed is broken.
+const MIN_ANALYTICS: usize = 7_000;
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct BrewFormula {
-    pub(crate) name: String,
-    pub(crate) desc: Option<String>,
-    pub(crate) homepage: Option<String>,
+pub(crate) struct Formula {
+    name: String,
+    desc: Option<String>,
+    homepage: Option<String>,
     #[serde(default)]
-    pub(crate) keg_only: bool,
+    disabled: bool,
     #[serde(default)]
-    pub(crate) urls: serde_json::Value,
+    aliases: Vec<String>,
+    #[serde(default)]
+    executables: Vec<String>,
+    #[serde(default)]
+    urls: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct BrewCask {
-    pub(crate) token: String,
-    pub(crate) name: Vec<String>,
-    pub(crate) desc: Option<String>,
-    pub(crate) homepage: Option<String>,
+pub(crate) struct Cask {
+    token: String,
+    #[serde(default)]
+    name: Vec<String>,
+    desc: Option<String>,
+    homepage: Option<String>,
+    #[serde(default)]
+    disabled: bool,
+    #[serde(default)]
+    artifacts: Vec<serde_json::Value>,
 }
 
-/// Enrich tools with Homebrew data
-pub(crate) fn enrich_with_homebrew(tools: &mut [Tool], brew_data: &[BrewFormula]) {
-    let brew_map: HashMap<String, &BrewFormula> =
-        brew_data.iter().map(|f| (f.name.clone(), f)).collect();
-
-    for tool in tools.iter_mut() {
-        let name_lower = tool.name.to_lowercase();
-        let candidates = [
-            name_lower.clone(),
-            name_lower.replace('-', ""),
-            name_lower.replace('_', "-"),
-            format!("python-{name_lower}"),
-        ];
-
-        for candidate in &candidates {
-            if let Some(formula) = brew_map.get(candidate.as_str()) {
-                let matches =
-                    same_repository(tool.links.repo.as_deref(), formula.homepage.as_deref())
-                        || same_repository(
-                            tool.links.repo.as_deref(),
-                            formula.urls["stable"]["url"].as_str(),
-                        )
-                        || tool
-                            .links
-                            .homepage
-                            .as_ref()
-                            .zip(formula.homepage.as_ref())
-                            .is_some_and(|(a, b)| {
-                                a.trim_end_matches('/') == b.trim_end_matches('/')
-                            });
-                if !matches {
-                    continue;
-                }
-                tool.install
-                    .insert("brew".to_string(), format!("brew install {}", formula.name));
-
-                if tool.links.homepage.is_none() {
-                    if let Some(ref hp) = formula.homepage {
-                        if !hp.starts_with("https://github.com/") {
-                            tool.links.homepage = Some(hp.clone());
-                        }
-                    }
-                }
-
-                break;
-            }
-        }
-    }
+#[derive(Deserialize)]
+struct Analytics {
+    items: Vec<AnalyticsItem>,
 }
 
-/// Add popular Homebrew-only CLI tools not in awesome-cli-apps
-pub(crate) fn add_homebrew_cli_tools(existing: &mut Vec<Tool>, brew_data: &[BrewFormula]) {
-    let existing_names: std::collections::HashSet<String> =
-        existing.iter().map(|t| t.name.to_lowercase()).collect();
-
-    // Well-known CLI tools that should be in the index
-    let wanted: HashMap<&str, &str> = [
-        ("tmux", "Terminal Multiplexer"),
-        ("hyperfine", "Development > Benchmarking"),
-        ("tokei", "Development > Code Statistics"),
-        ("git-delta", "Version Control > Git"),
-        ("bottom", "Utilities > System Monitoring"),
-        ("procs", "Utilities > System Monitoring"),
-        ("htop", "Utilities > System Monitoring"),
-        ("wget", "Utilities > Networking"),
-        ("watch", "Utilities > Shell Utilities"),
-        ("tree", "Files and Directories > Directory Listing"),
-        ("jc", "Data Manipulation > Processors"),
-        ("glow", "Utilities > Terminal Rendering"),
-        ("xh", "Development > HTTP Client"),
-        ("hurl", "Development > HTTP Client"),
-        ("zellij", "Terminal Multiplexer"),
-        ("nushell", "Utilities > Shell"),
-        ("fish", "Utilities > Shell"),
-        ("helix", "Development > Editor"),
-        ("neovim", "Development > Editor"),
-        ("micro", "Development > Editor"),
-    ]
-    .iter()
-    .copied()
-    .collect();
-
-    let brew_map: HashMap<String, &BrewFormula> =
-        brew_data.iter().map(|f| (f.name.clone(), f)).collect();
-
-    for (name, category) in &wanted {
-        if existing_names.contains(&name.to_lowercase()) {
-            continue;
-        }
-
-        if let Some(formula) = brew_map.get(*name) {
-            let desc = formula.desc.clone().unwrap_or_default();
-            let tags = generate_tags(name, &desc, category);
-
-            let homepage = formula.homepage.as_ref().and_then(|hp| {
-                if hp.starts_with("https://github.com/") {
-                    None
-                } else {
-                    Some(hp.clone())
-                }
-            });
-
-            let repo = formula.homepage.as_ref().and_then(|hp| {
-                if hp.starts_with("https://github.com/") {
-                    Some(hp.clone())
-                } else {
-                    None
-                }
-            });
-
-            let mut install = BTreeMap::new();
-            install.insert("brew".to_string(), format!("brew install {}", formula.name));
-
-            existing.push(Tool {
-                name: name.to_string(),
-                binary: None,
-                desc,
-                category: category.to_string(),
-                tags,
-                install,
-                stars: None,
-                brew_installs_365d: None,
-                links: Links {
-                    repo,
-                    homepage,
-                    docs: None,
-                    llms_txt: None,
-                },
-                last_updated: None,
-                github_fetched_at: None,
-                examples: Vec::new(),
-                repology_fetched_at: None,
-            });
-        }
-    }
+#[derive(Deserialize)]
+struct AnalyticsItem {
+    formula: String,
+    count: String,
 }
 
-/// Discover CLI tools from Homebrew formulae not already in the index
-pub(crate) fn discover_from_homebrew(
-    existing: &mut Vec<Tool>,
-    brew_data: &[BrewFormula],
-    analytics: &HashMap<String, u64>,
-) {
-    let existing_names: std::collections::HashSet<String> =
-        existing.iter().map(|t| t.name.to_lowercase()).collect();
+/// Build helpers such as `freetype-config`, completion scripts, and test
+/// programs, which nobody runs by hand.
+static HELPER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([-_]config(-?\d+(\.\d+)*)?|_completer|_completions?(\.\w+)?)$|^test[-_]")
+        .expect("valid regex")
+});
+static CLI_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(cli|tui|command[- ]line|terminal)\b").expect("valid regex")
+});
 
-    // Only hard-exclude things that are definitely NOT tools
-    let hard_exclude = [
-        "programming language",
-        "runtime environment",
-        "object-relational database",
-        "relational database",
-        "database system",
-        "message queue",
-        "message broker",
-        "web server",
-        "proxy server",
-        "http server",
-        "smtp server",
-        "compiler collection",
-        "compiler infrastructure",
-        "x11 ",
-        "x.org",
-        "protocol buffers",
-    ];
-
-    let mut added = 0;
-    for formula in brew_data {
-        let name = &formula.name;
-        if existing_names.contains(&name.to_lowercase()) {
-            continue;
-        }
-        if formula.keg_only {
-            continue;
-        }
-        if name.contains('@') {
-            continue;
-        }
-
-        let desc = formula.desc.as_deref().unwrap_or("").to_lowercase();
-        let library_only = ["library", "libraries", "bindings", "header files"]
-            .iter()
-            .any(|kw| desc.contains(kw))
-            && ![" tool", "command-line", "command line", "utility"]
-                .iter()
-                .any(|kw| desc.contains(kw));
-        if library_only || hard_exclude.iter().any(|kw| desc.contains(kw)) {
-            continue;
-        }
-
-        // Require minimum popularity: either in analytics with >5000 installs/year,
-        // OR has a GitHub homepage (suggests it's a maintained project)
-        let installs = analytics.get(name).copied().unwrap_or(0);
-        let has_github = formula
-            .homepage
-            .as_ref()
-            .is_some_and(|h| h.starts_with("https://github.com/"));
-
-        if installs < 5000 && !has_github {
-            continue;
-        }
-
-        let desc_str = formula.desc.clone().unwrap_or_default();
-        let category = auto_categorize(&desc_str, name);
-        let tags = generate_tags(name, &desc_str, &category);
-
-        let homepage = formula.homepage.as_ref().and_then(|hp| {
-            if hp.starts_with("https://github.com/") {
-                None
-            } else {
-                Some(hp.clone())
-            }
-        });
-        let repo = formula.homepage.as_ref().and_then(|hp| {
-            if hp.starts_with("https://github.com/") {
-                Some(hp.clone())
-            } else {
-                None
-            }
-        });
-
-        let mut install = BTreeMap::new();
-        install.insert("brew".to_string(), format!("brew install {}", name));
-
-        existing.push(Tool {
-            name: name.to_string(),
-            binary: None,
-            desc: desc_str,
-            category,
-            tags,
-            install,
-            stars: None,
-            brew_installs_365d: if installs > 0 { Some(installs) } else { None },
-            links: Links {
-                repo,
-                homepage,
-                docs: None,
-                llms_txt: None,
-            },
-            last_updated: None,
-            github_fetched_at: None,
-            examples: Vec::new(),
-            repology_fetched_at: None,
-        });
-        added += 1;
+pub(crate) async fn formulae(client: &reqwest::Client) -> Result<Vec<Candidate>, String> {
+    let formulae: Vec<Formula> = fetch_json(client, FORMULA_URL).await?;
+    let analytics: Analytics = fetch_json(client, ANALYTICS_URL).await?;
+    let installs: HashMap<String, u64> = analytics
+        .items
+        .into_iter()
+        .filter_map(|item| Some((item.formula, item.count.replace(',', "").parse().ok()?)))
+        .collect();
+    let counted = formulae
+        .iter()
+        .filter(|formula| installs.contains_key(&formula.name))
+        .count();
+    if counted < MIN_ANALYTICS {
+        return Err(format!(
+            "analytics cover {counted} formulae, expected at least {MIN_ANALYTICS}"
+        ));
     }
-    eprintln!("Discovered {} new tools from Homebrew", added);
+    Ok(formulae
+        .into_iter()
+        .filter_map(|formula| {
+            let count = installs.get(&formula.name).copied().unwrap_or(0);
+            admit_formula(formula, count)
+        })
+        .collect())
 }
 
-pub(crate) fn discover_from_homebrew_casks(existing: &mut Vec<Tool>, cask_data: &[BrewCask]) {
-    let existing_names: std::collections::HashSet<String> =
-        existing.iter().map(|t| t.name.to_lowercase()).collect();
-
-    // Only include casks that are terminal/CLI related
-    let cli_cask_keywords = [
-        "terminal",
-        "shell",
-        "command-line",
-        "cli",
-        "console",
-        "emulator",
-        "tui",
-        "tmux",
-        "multiplexer",
-    ];
-
-    let mut added = 0;
-    for cask in cask_data {
-        if existing_names.contains(&cask.token.to_lowercase()) {
-            continue;
-        }
-
-        let desc = cask.desc.as_deref().unwrap_or("").to_lowercase();
-        let name_str = cask.name.first().map(|s| s.as_str()).unwrap_or("");
-        let combined = format!("{} {} {}", cask.token, name_str, desc);
-        let combined_lower = combined.to_lowercase();
-
-        if !cli_cask_keywords
-            .iter()
-            .any(|kw| combined_lower.contains(kw))
-        {
-            continue;
-        }
-
-        let desc_str = cask.desc.clone().unwrap_or_else(|| name_str.to_string());
-        let category = auto_categorize(&desc_str, &cask.token);
-        let tags = generate_tags(&cask.token, &desc_str, &category);
-
-        let repo = cask.homepage.as_ref().and_then(|hp| {
-            if hp.starts_with("https://github.com/") {
-                Some(hp.clone())
-            } else {
-                None
-            }
-        });
-        let homepage = cask.homepage.as_ref().and_then(|hp| {
-            if hp.starts_with("https://github.com/") {
-                None
-            } else {
-                Some(hp.clone())
-            }
-        });
-
-        let mut install = BTreeMap::new();
-        install.insert(
-            "brew".to_string(),
-            format!("brew install --cask {}", cask.token),
-        );
-
-        existing.push(Tool {
-            name: cask.token.clone(),
-            binary: None,
-            desc: desc_str,
-            category,
-            tags,
-            install,
-            stars: None,
-            brew_installs_365d: None,
-            links: Links {
-                repo,
-                homepage,
-                docs: None,
-                llms_txt: None,
-            },
-            last_updated: None,
-            github_fetched_at: None,
-            examples: Vec::new(),
-            repology_fetched_at: None,
-        });
-        added += 1;
+/// A formula is a CLI tool when it installs a command people would run, and is
+/// listed when enough people ask for it.
+pub(crate) fn admit_formula(formula: Formula, installs: u64) -> Option<Candidate> {
+    if formula.disabled {
+        return None;
     }
-    eprintln!("Discovered {} CLI-related casks from Homebrew", added);
+    let mut aliases = formula.aliases;
+    aliases.retain(|alias| !alias.contains('@'));
+    // `name@version` is an older release of `name`, unless Homebrew has only
+    // versioned formulae and points `name` at this one, as it does for python.
+    let name = match formula.name.split_once('@') {
+        None => formula.name,
+        Some((name, _)) if aliases.iter().any(|alias| alias == name) => name.to_owned(),
+        Some(_) => return None,
+    };
+    let commands: Vec<String> = formula
+        .executables
+        .into_iter()
+        .filter(|command| *command == name || !HELPER.is_match(command))
+        .collect();
+    let needed = match primary_command(&name, &aliases, &commands) {
+        Some(_) => MIN_INSTALLS,
+        None => MIN_SUITE_INSTALLS,
+    };
+    let runnable = !commands.is_empty() || SHELL_EXTENSIONS.contains(&name.as_str());
+    if !runnable {
+        return None;
+    }
+    let source_url = ["head", "stable"]
+        .into_iter()
+        .filter_map(|spec| formula.urls[spec]["url"].as_str())
+        .find(|url| crate::links::parse_github_repo(url).is_some());
+    let mut candidate = Candidate::new(
+        Origin::Formula,
+        &name,
+        formula.desc.as_deref().unwrap_or_default(),
+    )
+    .link(formula.homepage.as_deref())
+    .link(source_url)
+    .install("brew", format!("brew install {name}"));
+    candidate.package = formula.urls["stable"]["url"]
+        .as_str()
+        .and_then(registry_package);
+    candidate.aliases = aliases;
+    candidate.commands = commands;
+    candidate.installs_365d = Some(installs);
+    candidate.uncommon = installs < needed;
+    Some(candidate)
+}
+
+/// The npm or PyPI package behind a source archive, such as
+/// `registry.npmjs.org/vite/-/vite-8.4.4.tgz`.
+pub(crate) fn registry_package(url: &str) -> Option<String> {
+    if let Some(path) = url.strip_prefix("https://registry.npmjs.org/") {
+        return Some(format!("npm:{}", path.split_once("/-/")?.0.to_lowercase()));
+    }
+    let path = url.strip_prefix("https://files.pythonhosted.org/")?;
+    let (name, version) = path.rsplit('/').next()?.rsplit_once('-')?;
+    version
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then(|| pypi_package(name))
+}
+
+/// PyPI treats case, `-`, `_`, and `.` as equal in names.
+pub(crate) fn pypi_package(name: &str) -> String {
+    format!("pypi:{}", name.to_lowercase().replace(['_', '.'], "-"))
+}
+
+pub(crate) async fn casks(client: &reqwest::Client) -> Result<Vec<Candidate>, String> {
+    let casks: Vec<Cask> = fetch_json(client, CASK_URL).await?;
+    Ok(casks.into_iter().filter_map(admit_cask).collect())
+}
+
+/// A cask must put a command on PATH. Many GUI apps ship a small launcher too,
+/// so a cask with an app must also describe itself as a command-line tool.
+pub(crate) fn admit_cask(cask: Cask) -> Option<Candidate> {
+    if cask.disabled || cask.token.contains('@') {
+        return None;
+    }
+    let commands: Vec<String> = cask.artifacts.iter().filter_map(cask_command).collect();
+    let desc = cask.desc.as_deref().unwrap_or_default();
+    let has_app = cask
+        .artifacts
+        .iter()
+        .any(|artifact| artifact.get("app").is_some() || artifact.get("suite").is_some());
+    let about = format!("{} {} {desc}", cask.token, cask.name.join(" "));
+    if commands.is_empty() || (has_app && !CLI_WORD.is_match(&about)) {
+        return None;
+    }
+    let mut candidate = Candidate::new(Origin::Cask, &cask.token, desc)
+        .link(cask.homepage.as_deref())
+        .install("brew", format!("brew install --cask {}", cask.token));
+    candidate.commands = commands;
+    candidate.tags = cask.name.iter().map(|name| name.to_lowercase()).collect();
+    Some(candidate)
+}
+
+/// The command a `binary` or `command_wrapper` artifact links onto PATH. Other
+/// targets, such as `etc/profile.d` scripts, are not commands.
+fn cask_command(artifact: &serde_json::Value) -> Option<String> {
+    let stanza = artifact
+        .get("binary")
+        .or_else(|| artifact.get("command_wrapper"))?
+        .as_array()?;
+    let explicit = stanza
+        .iter()
+        .find_map(|argument| argument.get("target")?.as_str());
+    let path = explicit.or_else(|| stanza.first()?.as_str())?;
+    let (directory, command) = path.rsplit_once('/').unwrap_or(("", path));
+    let on_path = explicit.is_none() || directory.is_empty() || directory.ends_with("/bin");
+    (on_path && !command.is_empty()).then(|| command.to_owned())
 }
