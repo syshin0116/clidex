@@ -71,6 +71,9 @@ pub(crate) fn generate_tags(name: &str, desc: &str, category: &str) -> Vec<Strin
     tags
 }
 
+/// Category of a tool whose description matches no rule.
+pub(crate) const UNCATEGORIZED: &str = "Utilities > General";
+
 pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
     let desc_lower = desc.to_lowercase();
     let name_lower = name.to_lowercase();
@@ -542,5 +545,5 @@ pub(crate) fn auto_categorize(desc: &str, name: &str) -> String {
         }
     }
 
-    "Utilities > General".to_string()
+    UNCATEGORIZED.to_string()
 }

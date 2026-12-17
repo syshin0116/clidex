@@ -8,7 +8,8 @@ mod common;
 use common::load_real_index;
 
 /// Must-have tools organized by functional category.
-/// If any of these are missing (and not in KNOWN_MISSING), the test fails.
+/// Each missing one (unless in KNOWN_MISSING) is a warning; more than
+/// [`MAX_MISSING`] fail the test.
 const MUST_HAVE_TOOLS: &[(&str, &[&str])] = &[
     // Data processing
     (
@@ -69,6 +70,9 @@ const KNOWN_MISSING: &[&str] = &[
     // dog: DNS client, project archived, not in major package managers
     "dog",
 ];
+
+/// Must-have tools that may be missing before the index counts as broken.
+const MAX_MISSING: usize = 3;
 
 /// Ecosystem-specific representative tools.
 /// Verifies each install method has at least one representative present.
@@ -144,17 +148,16 @@ fn test_must_have_tools_present() {
     );
     eprintln!("New missing:     {}", missing.len());
 
-    if !missing.is_empty() {
-        eprintln!("\nNEW MISSING TOOLS (should be investigated):");
-        for m in &missing {
-            eprintln!("  - {}", m);
-        }
+    // One tool can drop out for reasons of its own (renamed, disabled upstream),
+    // and that must not stop the daily publish. Several at once mean the
+    // builder lost a source.
+    for tool in &missing {
+        println!("::warning title=Expected tool missing::{tool}");
     }
-
     assert!(
-        missing.is_empty(),
-        "Must-have tools missing from index: {:?}",
-        missing
+        missing.len() <= MAX_MISSING,
+        "{} must-have tools are missing, which points at a broken source: {missing:?}",
+        missing.len()
     );
 }
 

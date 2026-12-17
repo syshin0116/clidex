@@ -121,7 +121,7 @@ BM25 over tool name (3x), tags and category (2x), and description (1x), plus:
 
 - synonym expansion (`grep` also matches `search`, `ripgrep`, `rg`) and alias mapping (`rg` -> ripgrep, `z` -> zoxide)
 - bonuses for query-term coverage and matching category names
-- a small popularity boost from stars and Homebrew installs, used as a tie-breaker
+- popularity on a log scale, from GitHub stars or Homebrew installs, whichever ranks the tool higher
 - typo tolerance through edit distance and subsequence matching
 - confidence gates, so nonsense queries return `[]` instead of noise
 
@@ -133,15 +133,27 @@ Builds with `--features semantic` add Model2Vec embeddings fused with BM25. Rele
 
 | Source | Provides |
 |--------|----------|
-| [awesome-cli-apps](https://github.com/agarrharr/awesome-cli-apps), [toolleeo/cli-apps](https://github.com/toolleeo/cli-apps), [modern-unix](https://github.com/ibraheemdev/modern-unix), [awesome-tuis](https://github.com/rothgar/awesome-tuis) | Curated tools and categories |
-| [Homebrew](https://formulae.brew.sh/) formulae, casks, and analytics | `brew install` commands, install counts |
-| [crates.io](https://crates.io/), [npm](https://www.npmjs.com/), [PyPI](https://pypi.org/) | Discovery plus `cargo`, `npm`, and `pipx` commands |
+| [Homebrew](https://formulae.brew.sh/) formulae, casks, and analytics | Tools, the commands they install, `brew install` commands, install counts |
+| [awesome-cli-apps](https://github.com/agarrharr/awesome-cli-apps), [toolleeo/cli-apps](https://github.com/toolleeo/cli-apps), [awesome-tuis](https://github.com/rothgar/awesome-tuis) | Curated tools and categories |
+| [crates.io](https://crates.io/), [npm](https://www.npmjs.com/), [PyPI](https://pypi.org/) | A few more tools, plus `cargo`, `npm`, and `pipx` commands |
 | [Repology](https://repology.org/) | `pacman`, `apk`, and `scoop` commands for Homebrew formulae |
 | [tldr-pages](https://github.com/tldr-pages/tldr) (CC BY 4.0) | Usage examples |
-| [GitHub API](https://docs.github.com/en/rest) | Stars, last push, homepage |
+| [GitHub API](https://docs.github.com/en/graphql) | Stars, last push, homepage, renamed repositories |
 | [llms.txt](https://llmstxt.org/) probing | LLM-readable documentation links |
 
-Install commands and examples are attached only when the source can be tied to the same project: npm and crates.io entries must declare a binary and the same repository, Repology projects must contain the same Homebrew formula, and tldr pages must link to the tool's repository or homepage. Coverage is lower as a result, but agents don't get commands for the wrong package.
+### What gets in
+
+- A Homebrew formula must install a command and have at least 100 installs in the last year. A suite without a main command needs 1,000. Formulae below that are listed if their repository has 1,000 stars or a curated list includes them.
+- A Homebrew cask must put a command on `PATH`. If it also installs an app, it must describe itself as a command-line or terminal tool.
+- A curated list entry must link to a repository that still exists, or to a homepage.
+
+### How entries are matched
+
+Names collide, so a shared name is never enough to merge two entries or attach a command. Merging takes the same repository or project site. npm and crates.io packages must declare a command and the same repository, PyPI projects the same repository, Repology projects the same Homebrew formula, and tldr pages must link to the tool's repository or homepage. Coverage is lower as a result, but agents don't get commands for the wrong package. When two tools share a name, the more popular one keeps it and the other is listed as `owner/name`.
+
+### When a source breaks
+
+Each source has a minimum yield. Below it, the build uses that source's last good result for up to seven days and prints a warning, then fails. A build also fails if the index would lose more than 10% of its tools.
 
 ## Build the index locally
 
@@ -149,15 +161,15 @@ Install commands and examples are attached only when the source can be tied to t
 cargo run --release --features index-builder --bin build_index -- index.yaml [previous-index.yaml]
 ```
 
-The previous index, when given, supplies cached GitHub and Repology results.
+`collect-state.json`, written beside the index, holds the last good result of each source and the registry lookups made so far. Rate-limited registries are covered a part at a time across builds, so keep the file between runs. The index workflow publishes its copy as `collect-state.json.zst` in the [index release](https://github.com/syshin0116/clidex/releases/tag/index).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `CLIDEX_INDEX_PATH` | `~/.clidex/index.yaml` | Index location for every command; the ETag and embeddings live beside it |
 | `CLIDEX_NO_STALE_WARNING` | unset | Silence the old-index warning |
-| `GITHUB_TOKEN` | unset | GitHub API token (60 to 5,000 requests per hour) |
-| `GITHUB_LIMIT`, `CRATES_LIMIT`, `NPM_LIMIT`, `LLMS_LIMIT` | 50, 100, 50, 100 | Per-run request caps |
-| `REPOLOGY_LIMIT` | 20 | Repology requests per run, paced at about one per second |
+| `GITHUB_TOKEN` | unset | GitHub token; the builder needs one on its first run |
+| `ALLOW_INDEX_SHRINK` | unset | Let the builder write an index that lost more than 10% of its tools |
+| `SKIP_LOOKUPS` | unset | Reuse earlier registry lookups instead of making new ones, for trying out collection rules quickly |
 | `TLDR_PAGES_DIR` | unset | Unpacked [`tldr-pages.en.zip`](https://github.com/tldr-pages/tldr/releases/latest/download/tldr-pages.en.zip); examples are skipped without it |
 
 Add `--features semantic` to the builder to also produce embeddings.

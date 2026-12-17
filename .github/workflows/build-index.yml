@@ -5,6 +5,11 @@ on:
     # Every day at 6am UTC
     - cron: '0 6 * * *'
   workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: Publish even if the index lost more than 10% of its tools
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -39,20 +44,40 @@ jobs:
       - name: Build index builder
         run: cargo build --locked --release --bin build_index --features index-builder,semantic
 
-      - name: Download previous index for stars cache
+      # The index and collect-state.json carry the last good result of every
+      # source. Only a missing asset may be skipped: building without them after
+      # a download error would throw that history away.
+      - name: Download the previous index and collection state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          curl -fsSL -o prev_index.yaml \
-            https://github.com/${{ github.repository }}/releases/download/index/index.yaml \
-            2>/dev/null || echo "No previous index found, building from scratch"
+          if ! assets=$(gh release view index --json assets -q '.assets[].name' 2> error.txt); then
+            cat error.txt
+            grep -q 'release not found' error.txt
+          fi
+          if grep -qx index.yaml <<< "$assets"; then
+            gh release download index -p index.yaml -O prev_index.yaml
+          fi
+          for state in collect-state.json.zst collect-state.previous.json.zst; do
+            if grep -qx "$state" <<< "$assets"; then
+              gh release download index -p "$state" -O collect-state.previous.json.zst
+              zstd -q -d collect-state.previous.json.zst -o collect-state.json
+              break
+            fi
+          done
 
+      # Examples are optional, so a tldr outage does not stop the build.
       - name: Download tldr pages
+        continue-on-error: true
         run: |
-          curl -fsSL -o tldr.zip https://github.com/tldr-pages/tldr/releases/latest/download/tldr-pages.en.zip
+          curl -fsSL --retry 3 -o tldr.zip https://github.com/tldr-pages/tldr/releases/latest/download/tldr-pages.en.zip
           unzip -q tldr.zip -d tldr-pages
           echo "TLDR_PAGES_DIR=${{ github.workspace }}/tldr-pages" >> "$GITHUB_ENV"
 
       - name: Build index
         run: |
+          if [ -z "$ALLOW_INDEX_SHRINK" ]; then unset ALLOW_INDEX_SHRINK; fi
           if [ -f prev_index.yaml ]; then
             ./target/release/build_index index.yaml prev_index.yaml
           else
@@ -60,18 +85,23 @@ jobs:
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_LIMIT: 5000
-          CRATES_LIMIT: 1000
-          NPM_LIMIT: 500
-          LLMS_LIMIT: 500
-          TOOLLEEO_LIMIT: 500
-          # Repology allows about one request per second; results are cached for 30 days.
-          REPOLOGY_LIMIT: 600
+          ALLOW_INDEX_SHRINK: ${{ inputs.allow_shrink && '1' || '' }}
 
       - name: Verify generated index quality
         env:
           CLIDEX_INDEX_PATH: ${{ github.workspace }}/index.yaml
         run: cargo test --locked --test index_coverage_test --test search_real_index_test -- --nocapture
+
+      - name: Keep a rejected index for inspection
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rejected-index
+          path: |
+            index.yaml
+            collect-state.json
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Update tool count in README and docs
         run: |
@@ -101,6 +131,7 @@ jobs:
         run: |
           sha256sum index.yaml > index.yaml.sha256
           zstd -19 -q -f index.yaml -o index.yaml.zst
+          zstd -19 -q -f collect-state.json -o collect-state.json.zst
 
       - name: Attest index provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -119,6 +150,12 @@ jobs:
           gh release upload index index.embeddings.bin --clobber
           gh release upload index index.yaml index.yaml.zst --clobber
           gh release upload index index.yaml.sha256 --clobber
+          # --clobber deletes the old asset before uploading the new one, so keep
+          # a copy for the next build in case that upload fails.
+          if [ -f collect-state.previous.json.zst ]; then
+            gh release upload index collect-state.previous.json.zst --clobber
+          fi
+          gh release upload index collect-state.json.zst --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

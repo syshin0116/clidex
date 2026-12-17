@@ -61,3 +61,85 @@ pub(crate) fn url_host(url: &str) -> Option<String> {
     let host = rest.split(['/', '?', '#']).next()?.to_lowercase();
     Some(host.trim_start_matches("www.").to_owned())
 }
+
+/// Domains under which every host or path is a different project.
+const SHARED_DOMAINS: &[&str] = &[
+    "apache.org",
+    "bitbucket.org",
+    "codeberg.org",
+    "codeberg.page",
+    "crates.io",
+    "debian.org",
+    "freedesktop.org",
+    "github.com",
+    "github.io",
+    "gitlab.com",
+    "gitlab.io",
+    "gnome.org",
+    "gnu.org",
+    "google.com",
+    "herokuapp.com",
+    "invisible-island.net",
+    "kde.org",
+    "kernel.org",
+    "microsoft.com",
+    "mozilla.org",
+    "netlify.app",
+    "nongnu.org",
+    "npmjs.com",
+    "pages.dev",
+    "pypi.org",
+    "readthedocs.io",
+    "sourceforge.net",
+    "sr.ht",
+    "suckless.org",
+    "vercel.app",
+    "wikipedia.org",
+];
+
+fn under(host: &str, domain: &str) -> bool {
+    host.strip_suffix(domain)
+        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+}
+
+/// Whether the host itself serves many projects, told apart by path.
+pub(crate) fn forge_host(host: &str) -> bool {
+    SHARED_DOMAINS.contains(&host)
+        || ["gist.github.com", "git.sr.ht", "sites.google.com"].contains(&host)
+}
+
+/// What a link says about which project it belongs to. Two links with the same
+/// key belong to the same project or at least to the same site: subdomains of a
+/// project's own domain are equal, projects on a shared host are not.
+pub(crate) fn site_key(url: &str) -> Option<String> {
+    let host = url_host(url)?
+        .replace(".sourceforge.io", ".sourceforge.net")
+        .replace(".rtfd.io", ".readthedocs.io")
+        .replace("git.sr.ht", "sr.ht");
+    let path = url.split_once("://")?.1;
+    let path = path.split(['?', '#']).next()?.trim_end_matches('/');
+    let path = path.trim_end_matches(".git").to_lowercase();
+    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    if let ("sourceforge.net", ["projects" | "p", project, ..]) = (&*host, &*segments) {
+        return Some(format!("{project}.sourceforge.net"));
+    }
+    if let ("gnu.org", ["software", project, ..]) = (&*host, &*segments) {
+        return Some(format!("gnu.org/software/{project}"));
+    }
+    if SHARED_DOMAINS.iter().any(|domain| under(&host, domain)) {
+        // `name.github.io` is one project's host only together with its path.
+        let own_host = under(&host, "sourceforge.net") || under(&host, "readthedocs.io");
+        return Some(if own_host && !forge_host(&host) {
+            host
+        } else {
+            format!("{host}/{}", segments.join("/"))
+        });
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    // `example.co.uk` needs three labels, `example.org` two.
+    let country = labels.len() > 2
+        && labels[labels.len() - 1].len() == 2
+        && labels[labels.len() - 2].len() <= 3;
+    let keep = if country { 3 } else { 2 };
+    Some(labels[labels.len().saturating_sub(keep)..].join("."))
+}
