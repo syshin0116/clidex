@@ -210,6 +210,25 @@ fn test_empty_tools() {
 // =================== Empty result / confidence gate tests ===================
 
 #[test]
+fn test_filler_words_do_not_match_longer_terms() {
+    // "the" is a prefix of "theme" but says nothing about themes. Counting it
+    // gave the more popular tool full query coverage and first place.
+    let tools = vec![
+        make_tool(
+            "vswitch",
+            None,
+            "Switcher for the PHP version",
+            "Dev",
+            &[],
+            Some(1000),
+        ),
+        make_tool("themer", None, "Theme switcher", "Dev", &[], Some(10)),
+    ];
+    let results = search::search(&tools, "theme switcher", 5);
+    assert_eq!(results[0].tool.name, "themer");
+}
+
+#[test]
 fn test_nonsense_query_returns_empty() {
     let tools = sample_tools();
 

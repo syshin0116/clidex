@@ -169,15 +169,23 @@ fn popularity_boost(tool: &Tool) -> f64 {
         * scaled(tool.stars, 50_000.0).max(scaled(tool.brew_installs_365d, 500_000.0))
 }
 
+/// Check if a query term is a longer form of `word`, as "cpuinfo" is of "cpu".
+/// Short and filler words do not count: "a" is not evidence for "archive",
+/// nor "for" for "formatter".
+fn extends_word(term: &str, word: &str) -> bool {
+    word.chars().count() > 2 && !QUERY_NOISE.contains(&word) && term.starts_with(word)
+}
+
 /// Check if a term matches within text at a word boundary.
-/// Returns true if `term` appears in `text` as a complete token or prefix of a token.
+/// Returns true if `term` appears in `text` as a complete token or prefix of a token,
+/// or if a meaningful token of `text` is a prefix of `term`.
 fn word_boundary_match(text: &str, term: &str) -> bool {
     for word in text.split(|c: char| !c.is_alphanumeric() && c != '-') {
         if word.is_empty() {
             continue;
         }
         let w = word.to_lowercase();
-        if w == term || w.starts_with(term) || term.starts_with(&w) {
+        if w == term || w.starts_with(term) || extends_word(term, &w) {
             return true;
         }
     }
@@ -224,7 +232,7 @@ fn intent_coverage(query_terms: &[&str], tool: &Tool) -> (f64, usize, usize) {
                     // 2. Tags: exact or prefix match
                     || tags_lower
                         .iter()
-                        .any(|tag| tag == &tl || tag.starts_with(&tl) || tl.starts_with(tag.as_str()))
+                        .any(|tag| tag == &tl || tag.starts_with(&tl) || extends_word(&tl, tag))
                     // 3. Category: word-boundary prefix match
                     || word_boundary_match(&cat_lower, &tl)
                     // 4. Description: word-boundary match
@@ -896,6 +904,13 @@ mod tests {
     fn word_boundary_reverse_prefix() {
         // token "cpu" is prefix of term "cpuinfo"
         assert!(word_boundary_match("cpu monitor", "cpuinfo"));
+    }
+
+    #[test]
+    fn word_boundary_ignores_short_and_filler_words() {
+        assert!(!word_boundary_match("a terminal clock", "archive"));
+        assert!(!word_boundary_match("clock for terminals", "formatter"));
+        assert!(!word_boundary_match("show the time", "themes"));
     }
 
     #[test]

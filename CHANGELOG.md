@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Short and filler words in a description or tag no longer match longer query terms. `a` had counted as a match for `archive`, and `for` for `formatter`.
+
 ## [0.5.1] - 2026-12-17
 
 ### Security
